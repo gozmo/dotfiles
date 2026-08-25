@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+
+python3 -c "
+import struct, math, subprocess
+
+RATE = 44100
+
+def tone(freq, duration):
+    n = int(RATE * duration)
+    samples = bytearray(n * 2)
+    for i in range(n):
+        fade = min(1.0, i / 400, (n - i) / 400)
+        val = int(24000 * fade * math.sin(2 * math.pi * freq * i / RATE))
+        struct.pack_into('<h', samples, i * 2, val)
+    return bytes(samples)
+
+notes = [
+    (523, 0.1),
+    (659, 0.1),
+    (784, 0.1),
+    (1047, 0.22),
+]
+
+audio = b''.join(tone(f, d) for f, d in notes)
+
+proc = subprocess.Popen(
+    ['aplay', '-f', 'S16_LE', '-r', str(RATE), '-c', '1', '-q'],
+    stdin=subprocess.PIPE,
+)
+proc.communicate(audio)
+"
