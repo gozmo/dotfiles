@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import curses
+import json
+import subprocess
+import urllib.request
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from enum import Enum
+
+USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64)"
+REPO_COUNT = 30
+GITHUB_SEARCH = "https://api.github.com/search/repositories"
+
+
+class Period(Enum):
+    DAILY = "Daily"
+    WEEKLY = "Weekly"
+    MONTHLY = "Monthly"
+
+
+PERIODS = list(Period)
+
+PERIOD_DAYS = {
+    Period.DAILY: 1,
+    Period.WEEKLY: 7,
+    Period.MONTHLY: 30,
+}
+
+
+@dataclass
+class Repo:
+    full_name: str
+    description: str
+    url: str
+    stars: int
+    forks: int
+    language: str
+
+
+def fetch_json(url: str) -> dict:
+    request = urllib.request.Request(
+        url, headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github.v3+json"}
+    )
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return json.load(response)
+
+
+def fetch_trending(period: Period) -> list[Repo]:
+    days = PERIOD_DAYS[period]
+    since = (datetime.now(tz=timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    url = f"{GITHUB_SEARCH}?q=created:>{since}&sort=stars&order=desc&per_page={REPO_COUNT}"
+    data = fetch_json(url)
+    return [
+        Repo(
+            full_name=item["full_name"],
+            description=item.get("description") or "",
+            url=item["html_url"],
+            stars=item["stargazers_count"],
+            forks=item["forks_count"],
+            language=item.get("language") or "",
+        )
+        for item in data.get("items", [])
+    ]
+
+
+def format_count(count: int) -> str:
+    if count >= 1000:
+        return f"{count / 1000:.1f}k"
+    return str(count)
+
+
+class RepoListView:
+    def __init__(self, period: Period, repos: list[Repo]) -> None:
+        self.period = period
+        self.repos = repos
+        self.cursor = 0
+        self.scroll_offset = 0
+
+    def draw(self, win: curses.window) -> None:
+        win.erase()
+        max_y, max_x = win.getmaxyx()
+
+        tabs = ""
+        for p in PERIODS:
+            if p == self.period:
+                tabs += f" [{p.value}] "
+            else:
+                tabs += f"  {p.value}  "
+        win.attron(curses.A_BOLD | curses.color_pair(1))
+        win.addnstr(0, 0, tabs + " " * max(0, max_x - len(tabs)), max_x)
+        win.attroff(curses.A_BOLD | curses.color_pair(1))
+
+        help_text = " j/k:navigate  Tab:period  Enter/o:open  r:refresh  q:quit"
+        win.attron(curses.color_pair(2))
+        win.addnstr(max_y - 1, 0, help_text + " " * max(0, max_x - len(help_text)), max_x - 1)
+        win.attroff(curses.color_pair(2))
+
+        visible = (max_y - 3) // 3
+        if self.cursor < self.scroll_offset:
+            self.scroll_offset = self.cursor
+        elif self.cursor >= self.scroll_offset + visible:
+            self.scroll_offset = self.cursor - visible + 1
+
+        for i in range(visible):
+            idx = self.scroll_offset + i
+            if idx >= len(self.repos):
+                break
+            repo = self.repos[idx]
+            row = 2 + i * 3
+            is_selected = idx == self.cursor
+
+            title = f"{idx + 1:>2}. {repo.full_name}"
+            lang = f" · {repo.language}" if repo.language else ""
+            meta = f"    ★ {format_count(repo.stars)}  ⑂ {format_count(repo.forks)}{lang}"
+            desc = f"    {repo.description}" if repo.description else ""
+
+            if is_selected:
+                win.attron(curses.A_REVERSE)
+            win.addnstr(row, 0, title[:max_x - 1], max_x - 1)
+            if is_selected:
+                win.attroff(curses.A_REVERSE)
+
+            if row + 1 < max_y - 1:
+                win.attron(curses.color_pair(3))
+                win.addnstr(row + 1, 0, meta[:max_x - 1], max_x - 1)
+                win.attroff(curses.color_pair(3))
+            if row + 2 < max_y - 1 and desc:
+                win.attron(curses.color_pair(2))
+                win.addnstr(row + 2, 0, desc[:max_x - 1], max_x - 1)
+                win.attroff(curses.color_pair(2))
+
+        win.refresh()
+
+    def move_cursor(self, delta: int) -> None:
+        self.cursor = max(0, min(len(self.repos) - 1, self.cursor + delta))
+
+    def selected_repo(self) -> Repo:
+        return self.repos[self.cursor]
+
+
+def open_url(url: str) -> None:
+    if not url:
+        return
+    try:
+        subprocess.Popen(
+            ["xdg-open", url],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except FileNotFoundError:
+        pass
+
+
+def main(stdscr: curses.window) -> None:
+    curses.curs_set(0)
+    curses.use_default_colors()
+    curses.init_pair(1, curses.COLOR_BLACK, curses.COLOR_GREEN)
+    curses.init_pair(2, curses.COLOR_WHITE, -1)
+    curses.init_pair(3, curses.COLOR_YELLOW, -1)
+    stdscr.timeout(100)
+
+    period_idx = 0
+    period = PERIODS[period_idx]
+
+    stdscr.erase()
+    stdscr.addstr(1, 2, f"Loading {period.value} trending repos...")
+    stdscr.refresh()
+
+    repos = fetch_trending(period)
+    view = RepoListView(period, repos)
+
+    while True:
+        max_y, _ = stdscr.getmaxyx()
+        view.draw(stdscr)
+
+        key = stdscr.getch()
+        if key == -1:
+            continue
+
+        if key == ord("q"):
+            break
+        elif key in (ord("j"), curses.KEY_DOWN):
+            view.move_cursor(1)
+        elif key in (ord("k"), curses.KEY_UP):
+            view.move_cursor(-1)
+        elif key in (ord("\n"), curses.KEY_ENTER, ord("o")):
+            open_url(view.selected_repo().url)
+        elif key == ord("g"):
+            view.cursor = 0
+            view.scroll_offset = 0
+        elif key == ord("G"):
+            view.cursor = len(view.repos) - 1
+        elif key == ord("d"):
+            view.move_cursor(max_y // 2)
+        elif key == ord("u"):
+            view.move_cursor(-max_y // 2)
+        elif key == ord("\t"):
+            period_idx = (period_idx + 1) % len(PERIODS)
+            period = PERIODS[period_idx]
+            stdscr.erase()
+            stdscr.addstr(1, 2, f"Loading {period.value} trending repos...")
+            stdscr.refresh()
+            repos = fetch_trending(period)
+            view = RepoListView(period, repos)
+        elif key == ord("r"):
+            stdscr.erase()
+            stdscr.addstr(1, 2, "Refreshing...")
+            stdscr.refresh()
+            repos = fetch_trending(period)
+            view = RepoListView(period, repos)
+
+
+if __name__ == "__main__":
+    curses.wrapper(main)
