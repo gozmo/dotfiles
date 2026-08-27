@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Analyze token usage from Pi agent JSONL files and Claude's stats-cache.json."""
+"""Analyze token usage from Pi, Claude, and OpenCode agents."""
 
 import json
+import sqlite3
 from pathlib import Path
 from datetime import datetime
 
 PI_SESS_DIR = Path.home() / ".pi" / "agent" / "sessions"
 CLAUDE_STATS = Path.home() / ".claude" / "stats-cache.json"
+OPENCODE_DB = Path.home() / ".local" / "share" / "opencode" / "opencode.db"
 PRICE_LOW = 3.0   # $ per 1M tokens
 PRICE_HIGH = 5.0  # $ per 1M tokens
 
@@ -88,6 +90,86 @@ def load_claude_stats() -> dict:
         "token_entries": sum(s["entries"] for s in sessions.values()),
         "total_tokens": total_tokens,
         "sessions": sessions,
+        "model_totals": model_totals,
+    }
+
+
+def load_opencode_stats() -> dict:
+    """Load OpenCode stats from the SQLite database."""
+    empty = {
+        "source": "OpenCode",
+        "files_analyzed": 0,
+        "token_entries": 0,
+        "total_tokens": 0,
+        "sessions": {},
+        "model_totals": {},
+    }
+    if not OPENCODE_DB.exists():
+        return empty
+
+    try:
+        conn = sqlite3.connect(f"file:{OPENCODE_DB}?mode=ro", uri=True)
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT title, model, tokens_input, tokens_output, tokens_reasoning, "
+            "tokens_cache_read, tokens_cache_write "
+            "FROM session ORDER BY time_created"
+        )
+        rows = cursor.fetchall()
+        conn.close()
+    except (sqlite3.Error, OSError):
+        return empty
+
+    if not rows:
+        return empty
+
+    grand_total = 0
+    total_entries = 0
+    session_stats: dict[str, dict] = {}
+    model_totals: dict[str, int] = {}
+
+    for row in rows:
+        title = row["title"] or "untitled"
+        model_raw = row["model"] or ""
+        try:
+            model_info = json.loads(model_raw)
+            model_name = model_info.get("id", model_raw)
+        except (json.JSONDecodeError, TypeError):
+            model_name = model_raw or "unknown"
+
+        tokens_input = row["tokens_input"] or 0
+        tokens_output = row["tokens_output"] or 0
+        tokens_reasoning = row["tokens_reasoning"] or 0
+        tokens_cache_read = row["tokens_cache_read"] or 0
+        total = tokens_input + tokens_output + tokens_reasoning
+
+        if total == 0:
+            continue
+
+        grand_total += total
+        total_entries += 1
+
+        model_totals[model_name] = model_totals.get(model_name, 0) + total
+        session_stats[title] = {
+            "tokens": total,
+            "entries": 1,
+            "models": {model_name: total},
+            "file": "opencode.db",
+            "extra": {
+                "input": tokens_input,
+                "output": tokens_output,
+                "reasoning": tokens_reasoning,
+                "cache_read": tokens_cache_read,
+            },
+        }
+
+    return {
+        "source": "OpenCode",
+        "files_analyzed": 1,
+        "token_entries": total_entries,
+        "total_tokens": grand_total,
+        "sessions": session_stats,
         "model_totals": model_totals,
     }
 
@@ -185,6 +267,10 @@ def print_source_report(stats: dict, combined_total: int):
         # Model breakdown per session
         for model, toks in sorted(info["models"].items(), key=lambda x: x[1], reverse=True):
             print(f"        - {model}: {toks:,} ({format_number(toks)})")
+        # Extra breakdown (OpenCode: input/output/reasoning/cache)
+        extra = info.get("extra")
+        if extra:
+            print(f"        input: {extra['input']:,}  output: {extra['output']:,}  reasoning: {extra['reasoning']:,}  cache_read: {extra['cache_read']:,}")
         print()
 
     # Source summary box
@@ -215,24 +301,27 @@ def main():
     # Process Claude from stats-cache.json
     claude_stats = load_claude_stats()
 
+    # Process OpenCode from SQLite database
+    opencode_stats = load_opencode_stats()
+
     # Calculate combined total
-    combined_tokens = pi_stats["total_tokens"] + claude_stats["total_tokens"]
-    combined_entries = pi_stats["token_entries"] + claude_stats["token_entries"]
-    combined_files = pi_stats["files_analyzed"] + claude_stats["files_analyzed"]
+    combined_tokens = pi_stats["total_tokens"] + claude_stats["total_tokens"] + opencode_stats["total_tokens"]
+    combined_entries = pi_stats["token_entries"] + claude_stats["token_entries"] + opencode_stats["token_entries"]
+    combined_files = pi_stats["files_analyzed"] + claude_stats["files_analyzed"] + opencode_stats["files_analyzed"]
 
     # Merge model totals
     combined_models: dict[str, int] = {}
-    all_models = {**pi_stats["model_totals"], **claude_stats["model_totals"]}
+    all_models = {**pi_stats["model_totals"], **claude_stats["model_totals"], **opencode_stats["model_totals"]}
     for m, t in all_models.items():
         combined_models[m] = combined_models.get(m, 0) + t
 
-    if not pi_files and not claude_stats["sessions"]:
-        print("No data found in either Pi sessions or Claude stats-cache.json.")
+    if not pi_files and not claude_stats["sessions"] and not opencode_stats["sessions"]:
+        print("No data found in Pi sessions, Claude stats-cache.json, or OpenCode database.")
         return
 
     # === Print Report ===
     print("=" * 72)
-    print("  \U0001f916 AI Agent Token Usage Report (Pi + Claude)")
+    print("  \U0001f916 AI Agent Token Usage Report (Pi + Claude + OpenCode)")
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     print(f"  Generated: {now_str}")
     print("=" * 72)
@@ -240,6 +329,7 @@ def main():
     # Combined overview table
     pi_share = (pi_stats["total_tokens"] / combined_tokens * 100) if combined_tokens else 0
     claude_share = (claude_stats["total_tokens"] / combined_tokens * 100) if combined_tokens else 0
+    opencode_share = (opencode_stats["total_tokens"] / combined_tokens * 100) if combined_tokens else 0
 
     print()
     print("=" * 72)
@@ -248,6 +338,7 @@ def main():
     print()
     pi_bar = "\u2588" * int(pi_share / 3)
     claude_bar = "\u2588" * int(claude_share / 3)
+    opencode_bar = "\u2588" * int(opencode_share / 3)
 
     print(f"  Source     | Tokens           | Share")
     print("  -----------+------------------+------")
@@ -256,6 +347,9 @@ def main():
     print("  -----------+------------------+------")
     print(f"  Claude     | {claude_stats['total_tokens']:>14,}   | {format_number(claude_stats['total_tokens'])}")
     print(f"             |                 | {claude_bar} {claude_share:.0f}%")
+    print("  -----------+------------------+------")
+    print(f"  OpenCode   | {opencode_stats['total_tokens']:>14,}   | {format_number(opencode_stats['total_tokens'])}")
+    print(f"             |                 | {opencode_bar} {opencode_share:.0f}%")
     print("  -----------+------------------+------")
     total_bar = "\u2588" * 33
     price_low = combined_tokens / 1_000_000 * PRICE_LOW
@@ -273,10 +367,14 @@ def main():
     if claude_stats["sessions"]:
         print_source_report(claude_stats, combined_tokens)
 
+    # Print OpenCode report
+    if opencode_stats["sessions"]:
+        print_source_report(opencode_stats, combined_tokens)
+
     # === Grand Total ===
     print()
     print("=" * 72)
-    print("  \U0001f3c6 GRAND TOTAL (Pi + Claude Combined)")
+    print("  \U0001f3c6 GRAND TOTAL (Pi + Claude + OpenCode Combined)")
     print("=" * 72)
     print()
     print(f"    Files analyzed:      {combined_files}")
@@ -285,8 +383,9 @@ def main():
     cost_range = f"${price_low:,.2f} \u2014 ${price_high:,.2f}"
     print()
     print("    Per-source breakdown:")
-    print(f"      Pi:     {pi_stats['total_tokens']:>12,} ({pi_share:5.1f}%)")
-    print(f"      Claude: {claude_stats['total_tokens']:>12,} ({claude_share:5.1f}%)")
+    print(f"      Pi:        {pi_stats['total_tokens']:>12,} ({pi_share:5.1f}%)")
+    print(f"      Claude:    {claude_stats['total_tokens']:>12,} ({claude_share:5.1f}%)")
+    print(f"      OpenCode:  {opencode_stats['total_tokens']:>12,} ({opencode_share:5.1f}%)")
     print()
     print("    Estimated cost:")
     print(f"      Low ($3/M):       ${price_low:,.2f}")
