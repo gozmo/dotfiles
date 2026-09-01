@@ -94,6 +94,14 @@ CHANNELS = [
             HighlightTeam("Union Berlin", ("union berlin",), TermColor.BRIGHT_RED),
         ],
     ),
+    Channel(
+        name="Brighton & Hove Albion",
+        handle="https://www.youtube.com/@officialbhafc/videos",
+        color=TermColor.BRIGHT_BLUE,
+        teams=[
+            HighlightTeam("Brighton", ("highlights",), TermColor.BRIGHT_BLUE),
+        ],
+    ),
 ]
 
 
