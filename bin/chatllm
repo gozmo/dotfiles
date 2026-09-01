@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+
+DEFAULT_URL = os.environ.get("LLAMA_SERVER_URL", "http://localhost:8080")
+DEFAULT_MODEL = os.environ.get("LLAMA_MODEL", "")
+TIMEOUT = 600
+DIM = "\033[2m" if sys.stdout.isatty() else ""
+RESET = "\033[0m" if sys.stdout.isatty() else ""
+
+
+@dataclass
+class Token:
+    text: str
+    thinking: bool = False
+
+
+@dataclass
+class Reply:
+    thinking: str
+    content: str
+
+
+@dataclass
+class Client:
+    base_url: str
+    model: str
+    hide_thinking: bool = False
+
+    def _payload(self, messages: list[dict], stream: bool) -> dict:
+        payload = {"messages": messages, "stream": stream}
+        if self.model:
+            payload["model"] = self.model
+        return payload
+
+    def _request(self, payload: dict) -> urllib.response.addinfourl:
+        request = urllib.request.Request(
+            f"{self.base_url}/v1/chat/completions",
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        return urllib.request.urlopen(request, timeout=TIMEOUT)
+
+    def stream_tokens(self, messages: list[dict]):
+        with self._request(self._payload(messages, True)) as response:
+            for line in response:
+                for token in self._parse_chunk(line):
+                    yield token
+
+    def _parse_chunk(self, line: bytes) -> list[Token]:
+        text = line.decode("utf-8", errors="replace").strip()
+        if not text.startswith("data:"):
+            return []
+        data = text[5:].strip()
+        if data == "[DONE]":
+            return []
+        chunk = json.loads(data)
+        choices = chunk.get("choices") or []
+        if not choices:
+            return []
+        delta = choices[0].get("delta", {})
+        tokens: list[Token] = []
+        thinking = delta.get("reasoning_content") or delta.get("thinking")
+        if thinking:
+            tokens.append(Token(thinking, True))
+        content = delta.get("content")
+        if content:
+            tokens.append(Token(content))
+        return tokens
+
+    def complete(self, messages: list[dict]) -> Reply:
+        with self._request(self._payload(messages, False)) as response:
+            data = json.load(response)
+        message = data["choices"][0]["message"]
+        thinking = message.get("reasoning_content") or message.get("thinking") or ""
+        return Reply(thinking=thinking, content=message.get("content") or "")
+
+
+def close_thinking(in_thinking: bool) -> None:
+    if in_thinking:
+        print(RESET, end="", flush=True)
+
+
+def send(client: Client, history: list[dict]) -> None:
+    print("assistant> ", end="", flush=True)
+    parts: list[str] = []
+    in_thinking = False
+    try:
+        for token in client.stream_tokens(history):
+            show = token.thinking and not client.hide_thinking
+            if show != in_thinking:
+                print(DIM if show else RESET, end="", flush=True)
+                in_thinking = show
+            if show:
+                print(token.text, end="", flush=True)
+                continue
+            print(token.text, end="", flush=True)
+            parts.append(token.text)
+    except (OSError, ValueError) as error:
+        close_thinking(in_thinking)
+        print(f"\nerror: {error}")
+        history.pop()
+        return
+    close_thinking(in_thinking)
+    print()
+    reply = "".join(parts)
+    if reply:
+        history.append({"role": "assistant", "content": reply})
+
+
+def handle_command(client: Client, text: str, history: list[dict]) -> bool:
+    name, _, arg = text.partition(" ")
+    if name in ("/quit", "/exit", "/q"):
+        return False
+    if name == "/clear":
+        history.clear()
+        print("conversation cleared")
+    elif name == "/model":
+        client.model = arg.strip()
+        print(f"model: {client.model or '(server default)'}")
+    elif name in ("/help", "/h"):
+        print("commands: /clear  /model <name>  /help  /quit")
+    else:
+        print(f"unknown command: {name}")
+    return True
+
+
+def run_repl(client: Client) -> None:
+    history: list[dict] = []
+    model_note = f" (model: {client.model})" if client.model else ""
+    print(f"connected to {client.base_url}{model_note}")
+    print("type /help for commands, /quit to exit")
+    while True:
+        try:
+            text = input("you> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            break
+        if not text:
+            continue
+        if text.startswith("/"):
+            if not handle_command(client, text, history):
+                break
+            continue
+        history.append({"role": "user", "content": text})
+        send(client, history)
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="chat with a llama.cpp server")
+    parser.add_argument("message", nargs="?", help="send a single message and exit")
+    parser.add_argument("--url", default=DEFAULT_URL, help="server url (default: %(default)s, env: LLAMA_SERVER_URL)")
+    parser.add_argument("--model", default=DEFAULT_MODEL, help="model name (default: server's loaded model, env: LLAMA_MODEL)")
+    parser.add_argument("--no-thinking", action="store_true", help="hide the model's reasoning")
+    return parser.parse_args()
+
+
+def print_reply(reply: Reply, hide_thinking: bool) -> None:
+    if reply.thinking and not hide_thinking:
+        print(f"{DIM}{reply.thinking}{RESET}")
+    if reply.content:
+        print(reply.content)
+
+
+def main() -> None:
+    args = parse_args()
+    client = Client(base_url=args.url.rstrip("/"), model=args.model, hide_thinking=args.no_thinking)
+    if args.message:
+        try:
+            reply = client.complete([{"role": "user", "content": args.message}])
+        except (OSError, ValueError) as error:
+            print(f"error: {error}", file=sys.stderr)
+            sys.exit(1)
+        print_reply(reply, client.hide_thinking)
+        return
+    run_repl(client)
+
+
+if __name__ == "__main__":
+    main()

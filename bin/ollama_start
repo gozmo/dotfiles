@@ -2,7 +2,7 @@
 set -e
 
 # ⚙️ CONFIGURATION
-MODEL="qwen3.6:27b"  # 🔍 Replace with your exact Ollama tag (run `ollama list` to verify)
+MODEL="qwen3.8:27b"  # 🔍 Replace with your exact Ollama tag (run `ollama list` to verify)
 MAX_PARALLEL=4       # Adjust based on VRAM/RAM (see tuning guide below)
 
 echo "🔧 Preparing Ollama for multi-session concurrency..."
@@ -25,10 +25,11 @@ fi
 # 🚀 Start Ollama with multi-session optimized environment variables
 echo "🔥 Starting Ollama server..."
 # Inline env vars prevent global leakage and ensure clean restarts
-OLLAMA_NUM_PARALLEL="$MAX_PARALLEL" \
-OLLAMA_KEEP_ALIVE="-1" \
-OLLAMA_HOST="0.0.0.0:11434" \
-OLLAMA_ORIGINS="*" \
-ollama serve
-
-echo "✅ Ollama is running. Press Ctrl+C to stop."
+LOG="$HOME/ollama.log"
+nohup env \
+  OLLAMA_NUM_PARALLEL="$MAX_PARALLEL" \
+  OLLAMA_KEEP_ALIVE="-1" \
+  OLLAMA_HOST="0.0.0.0:11434" \
+  OLLAMA_ORIGINS="*" \
+  ollama serve > "$LOG" 2>&1 &
+echo "✅ Ollama is running (pid $!). Log: $LOG"
