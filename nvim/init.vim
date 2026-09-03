@@ -74,7 +74,6 @@ Plug 'tpope/vim-eunuch' " File management on current buffer, rename file and mov
 
 
 " Evaluate
-Plug 'saxon1964/neovim-tips' 
 Plug 'MunifTanjim/nui.nvim'
 Plug 'MeanderingProgrammer/render-markdown.nvim'
 Plug 'vuciv/vim-bujo' "Task manager and Todo lists
@@ -578,6 +577,7 @@ nnoremap <leader>tt :lua require('telescope.builtin').lsp_document_symbols({ sym
 nnoremap <leader>e :lua require('telescope.builtin').diagnostics()<CR>
 nnoremap <leader>r :lua require('telescope.builtin').lsp_references()<CR>
 nnoremap <leader>tc <cmd>Telescope colorscheme<cr>
+nnoremap <leader>th <cmd>HauntList<cr>
 
 set wildignore+=*.png,*.jpg,*.jpeg,*/build/*,*.pyc,*.log,*/log/*,*/logs/*,*.log.*,*.class,*.json,*.txt,*.cr2,*.raw,*.pickle,*.ipynb
 
@@ -603,16 +603,6 @@ EOF
 
 let g:context_enabled=1
 
-
-""""""
-" Vim tips
-"
-lua << EOF
-require("neovim_tips").setup {
-  user_file = vim.fn.stdpath("config") .. "~/dotfiles/nvim/user_tips.md",
-  daily_tip = 1,  -- Daily tip: 0=off, 1=once per day, 2=every startup
-}
-EOF
 
 
 """""
@@ -644,3 +634,9 @@ nmap <silent> <leader>ac :ClaudeCode<CR>
 "{ "<leader>am", "<cmd>ClaudeCodeSelectModel<cr>", desc = "Select Claude model" },
 "{ "<leader>ab", "<cmd>ClaudeCodeAdd %<cr>", desc = "Add current buffer" },
 "{ "<leader>as", "<cmd>ClaudeCodeSend<cr>", mode = "v", desc = "Send to Claude" },
+"
+
+""""
+" Haunt
+"
+noremap <leader>ha <cmd>HauntAnnotate<cr>
