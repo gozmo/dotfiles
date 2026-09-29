@@ -1,7 +1,9 @@
+SSHFS_OPTS="reconnect,ServerAliveInterval=15,ServerAliveCountMax=3"
+
 echo "mounting mldev to ~/mnt/mldev"
-sshfs mldev: ~/mnt/mldev -o reconnect
+sshfs mldev: ~/mnt/mldev -o "$SSHFS_OPTS"
 echo "success!"
 
 echo "mounting elephant to ~/mnt/elephant"
-sshfs elephant: ~/mnt/elephant -o reconnect
+sshfs elephant: ~/mnt/elephant -o "$SSHFS_OPTS"
 echo "success!"

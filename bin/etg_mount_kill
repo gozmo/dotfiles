@@ -1,0 +1,9 @@
+#!/bin/bash
+
+echo "unmounting ~/mnt/mldev"
+fusermount -uz ~/mnt/mldev
+echo "done"
+
+echo "unmounting ~/mnt/elephant"
+fusermount -uz ~/mnt/elephant
+echo "done"
