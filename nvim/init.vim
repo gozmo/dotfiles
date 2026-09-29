@@ -262,6 +262,11 @@ EOF
 " Plugin configs "
 """"""""""""""""""
 
+" MasonUpdate
+lua << EOF
+require("mason").setup()
+EOF
+
 " Nerdtree config
 let g:NERDTreeWinSize=31 "This doesn't work on some systems
 let g:NERDTreeWinPos = "right"
