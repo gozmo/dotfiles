@@ -218,7 +218,7 @@ let g:sonokai_style = 'andromeda'
 lua << EOF
 local colorscheme_by_path = {
    ["~/dotfiles"]      = "nord",
-   ["~/repos/headroom"] = "rose-pine",
+   ["~/repos/headroom"] = "ember",
    ["~/repos/service-headroom"] = "eldritch",
 }
 local default_colorscheme = "gruvbox-material"
