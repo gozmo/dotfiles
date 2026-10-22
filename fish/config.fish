@@ -27,3 +27,5 @@ alias egrep='egrep --color=auto'
 
 # opencode
 fish_add_path /home/gozmo/.opencode/bin
+
+zoxide init fish | source
