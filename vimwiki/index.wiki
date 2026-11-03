@@ -4,3 +4,6 @@
 [[ramar]]
 
 [[work/index|work]]
+
+# check
+e value in a-b test vs p-test
