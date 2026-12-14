@@ -7,3 +7,4 @@
 
 # check
 e value in a-b test vs p-test
+survival analysis and hazard functions
