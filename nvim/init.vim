@@ -339,6 +339,18 @@ endif
 
 ""Zenmode
 autocmd VimEnter * noremap <Leader>z :ZenMode<cr>
+lua << EOF
+require("zen-mode").setup({
+  window = {
+    width = 125,
+    options = {
+      number = false,
+      relativenumber = false,
+      signcolumn = "no",
+    },
+  },
+})
+EOF
 
 
 " nvim cmp, Completion
@@ -427,10 +439,7 @@ vim.lsp.enable('pyright')
 vim.lsp.config('ruff', {
     init_options = {
         settings = {
-            settings = {
-                lint = { enable = true },
-                typeCheckingMode = "off"
-            }
+            lint = { enable = true },
         }
     }
 })
