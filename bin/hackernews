@@ -18,6 +18,7 @@ USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64)"
 STORY_COUNT = 30
 MAX_COMMENT_DEPTH = 10
 REDDIT_MIN_INTERVAL_SECONDS = 3.0
+MAX_RATE_LIMIT_WAIT_SECONDS = 60.0
 
 HN_API = "https://hacker-news.firebaseio.com/v0"
 LOBSTERS_API = "https://lobste.rs"
@@ -83,6 +84,11 @@ class RateLimiter:
 REDDIT_RATE_LIMITER = RateLimiter(REDDIT_MIN_INTERVAL_SECONDS)
 
 
+def seconds_until_rate_limit_reset(error: urllib.error.HTTPError) -> float:
+    reset_seconds = error.headers.get("x-ratelimit-reset", "5")
+    return min(float(reset_seconds), MAX_RATE_LIMIT_WAIT_SECONDS)
+
+
 def fetch_xml(url: str, retries: int = 3) -> ET.Element:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     for attempt in range(retries):
@@ -92,7 +98,7 @@ def fetch_xml(url: str, retries: int = 3) -> ET.Element:
                 return ET.fromstring(response.read().decode())
         except urllib.error.HTTPError as e:
             if e.code == 429 and attempt < retries - 1:
-                time.sleep(2 * (attempt + 1))
+                time.sleep(seconds_until_rate_limit_reset(e))
                 continue
             raise
 
@@ -248,6 +254,12 @@ class StoryCache:
             self.stories_by_source[source] = fetch_stories(source)
         return self.stories_by_source[source]
 
+    def get_or_empty(self, source: Source, refresh: bool = False) -> list[Story]:
+        try:
+            return self.get(source, refresh)
+        except (urllib.error.URLError, ET.ParseError):
+            return []
+
 
 # --- Views ---
 
@@ -280,6 +292,11 @@ class StoryListView:
         win.attron(curses.color_pair(2))
         win.addnstr(max_y - 1, 0, help_text + " " * max(0, max_x - len(help_text)), max_x - 1)
         win.attroff(curses.color_pair(2))
+
+        if not self.stories:
+            win.addnstr(3, 2, "Could not load stories (rate limited?). Press r to retry.", max_x - 3)
+            win.refresh()
+            return
 
         visible_stories = (max_y - 3) // 2
         if self.cursor < self.scroll_offset:
@@ -425,7 +442,7 @@ def main(stdscr: curses.window) -> None:
     stdscr.refresh()
 
     story_cache = StoryCache()
-    stories = story_cache.get(source)
+    stories = story_cache.get_or_empty(source)
     story_view = StoryListView(source, stories)
     comment_view: CommentView | None = None
     executor = ThreadPoolExecutor(max_workers=1)
@@ -469,6 +486,8 @@ def main(stdscr: curses.window) -> None:
                 story_view.move_cursor(1)
             elif key in (ord("k"), curses.KEY_UP):
                 story_view.move_cursor(-1)
+            elif not story_view.stories and key != ord("\t") and key != ord("r"):
+                continue
             elif key in (ord("\n"), curses.KEY_ENTER, curses.KEY_RIGHT, ord("l")):
                 story = story_view.selected_story()
                 if story.has_comments:
@@ -488,13 +507,13 @@ def main(stdscr: curses.window) -> None:
                 stdscr.erase()
                 stdscr.addstr(1, 2, f"Loading {source.value}...")
                 stdscr.refresh()
-                stories = story_cache.get(source)
+                stories = story_cache.get_or_empty(source)
                 story_view = StoryListView(source, stories)
             elif key == ord("r"):
                 stdscr.erase()
                 stdscr.addstr(1, 2, "Refreshing...")
                 stdscr.refresh()
-                stories = story_cache.get(source, refresh=True)
+                stories = story_cache.get_or_empty(source, refresh=True)
                 story_view = StoryListView(source, stories)
 
     executor.shutdown(wait=False)
